@@ -316,13 +316,22 @@ func (d *Data) DeleteBill(id string) error {
 	return nil
 }
 
-// DeleteRound removes one occurrence, for example one opened by mistake.
-func (d *Data) DeleteRound(id, round string) error {
+// DeleteRound removes one occurrence. One that was asked for early goes back
+// on the schedule; the others are not asked for again.
+func (d *Data) DeleteRound(id, round, today string) error {
 	b := d.Bill(id)
-	if b == nil || !slices.ContainsFunc(b.Rounds, func(r Round) bool { return r.ID == round }) {
+	if b == nil {
 		return ErrNotFound
 	}
-	b.Rounds = slices.DeleteFunc(b.Rounds, func(r Round) bool { return r.ID == round })
+	i := slices.IndexFunc(b.Rounds, func(r Round) bool { return r.ID == round })
+	if i < 0 {
+		return ErrNotFound
+	}
+	early := b.Rounds[i].Date > today
+	b.Rounds = slices.Delete(b.Rounds, i, i+1)
+	if early {
+		b.skipAsked(dayAfter(today))
+	}
 	return nil
 }
 
@@ -391,9 +400,18 @@ func (b *Bill) openNext() {
 		dues[i] = Due{Share: s}
 	}
 	b.Rounds = append(b.Rounds, Round{ID: newID(), Date: b.Next, Dues: dues})
+	slices.SortStableFunc(b.Rounds, func(x, y Round) int { return strings.Compare(x.Date, y.Date) })
 	if b.Schedule.Every == 0 {
 		b.Next = ""
 		return
 	}
-	b.Next = b.Schedule.next(dayAfter(b.Next))
+	b.skipAsked(dayAfter(b.Next))
+}
+
+// skipAsked sets Next to the first date from a day on that has no round yet.
+func (b *Bill) skipAsked(from string) {
+	b.Next = b.Schedule.next(from)
+	for b.Next != "" && slices.ContainsFunc(b.Rounds, func(r Round) bool { return r.Date == b.Next }) {
+		b.Next = b.Schedule.next(dayAfter(b.Next))
+	}
 }

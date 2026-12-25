@@ -128,6 +128,8 @@ function card(b) {
   const shown = open.length ? open : past.splice(0, 1)
   const people = new Set(open.flatMap((r) => r.dues.filter(missing).map((d) => d.person))).size
   const [tone, label] = b.paused ? ['off', 'Paused'] : people ? ['warn', `${people} to pay`] : b.rounds.length ? ['good', 'Paid'] : ['off', 'Planned']
+  // Dates asked for before their time, with "Remind now".
+  const early = b.rounds.filter((r) => r.date > state.today && (!b.next || r.date < b.next))[0]
   const total = b.shares.reduce((n, s) => n + s.amount, 0)
   return el('article', { class: 'bill' },
     el('div', { class: 'b-head' },
@@ -136,7 +138,7 @@ function card(b) {
       state.me.admin && iconBtn('edit', `Edit ${b.name}`, () => editBill(b))),
     shown.map((r) => round(b, r)),
     el('div', { class: 'b-foot' },
-      el('p', {}, b.paused ? 'No reminders while it is paused.' : b.next ? `Next: ${day(b.next)} at ${b.schedule.at}` : 'Does not come back.'),
+      el('p', {}, b.paused ? 'No reminders while it is paused.' : early ? `Next: ${day(early.date)}, already asked for` : b.next ? `Next: ${day(b.next)} at ${b.schedule.at}` : 'Does not come back.'),
       b.note && el('p', {}, b.note),
       el('p', {}, b.owners.length ? `Owned by ${and.format(b.owners.map(name))}` : 'No owner: nobody can undo a payment.'),
       state.me.admin && !b.channel && el('p', { class: 'problem' }, 'No Discord channel: nobody gets reminders.'),
@@ -150,7 +152,8 @@ function card(b) {
 function round(b, r) {
   return el('section', { class: 'round' },
     el('div', { class: 'r-head' }, el('strong', {}, day(r.date)),
-      state.me.admin && iconBtn('trash', `Delete ${day(r.date)}`, () => confirm(`Delete ${day(r.date)}?`, `Who paid ${b.name} on that date is forgotten, and it is not asked for again.`, 'Delete',
+      state.me.admin && iconBtn('trash', `Delete ${day(r.date)}`, () => confirm(`Delete ${day(r.date)}?`, r.date > state.today
+        ? `It was asked for early. Who paid is forgotten, and everyone is asked again on ${day(r.date)}.` : `Who paid ${b.name} on that date is forgotten, and it is not asked for again.`, 'Delete',
         () => change(`/api/bills/${b.id}/rounds/${r.id}`, 'DELETE', undefined, 'Deleted').then(() => $('drawer').close())), 'delete')),
     el('ul', { class: 'dues' }, r.dues.map((d) => due(b, r, d))))
 }

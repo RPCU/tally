@@ -165,7 +165,7 @@ func (m *Reminders) Now(ctx context.Context, id string, now time.Time) error {
 		}
 		early = b.Next
 		b.openNext()
-		if !b.Rounds[len(b.Rounds)-1].Open() {
+		if !slices.ContainsFunc(b.Rounds, Round.Open) {
 			return errors.New("Nobody has anything to pay on this bill.")
 		}
 		return nil

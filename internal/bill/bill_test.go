@@ -208,6 +208,42 @@ func TestRemindNow(t *testing.T) {
 	}
 }
 
+func TestDeleteRound(t *testing.T) {
+	w := setup(t)
+	remove := func(today string) *Bill {
+		w.do(func(d *Data) error { return d.DeleteRound(w.bill, d.Bill(w.bill).Rounds[0].ID, today) })
+		return w.store.Read().Bill(w.bill)
+	}
+	early := func() {
+		if err := w.m.Now(t.Context(), w.bill, time.Date(2026, 12, 25, 11, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	early()
+	if b := remove("2026-12-25"); b.Next != "2027-01-01" {
+		t.Errorf("January is lost: %s", b.Next)
+	}
+	// With January and February both asked early, January comes back first.
+	early()
+	w.pay(0, "B", true)
+	w.pay(0, "C", true)
+	early()
+	if b := remove("2026-12-25"); b.Next != "2027-01-01" {
+		t.Errorf("January is lost: %s", b.Next)
+	}
+	if w.at("2027-01-01 10:00") != 1 || w.store.Read().Bill(w.bill).Next != "2027-03-01" {
+		t.Errorf("February is asked twice: %s", w.store.Read().Bill(w.bill).Next)
+	}
+	if r := w.store.Read().Bill(w.bill).Rounds; len(r) != 2 || r[0].Date != "2027-01-01" {
+		t.Errorf("out of order: %+v", r)
+	}
+	w = setup(t)
+	w.at("2027-01-01 10:00")
+	if b := remove("2027-01-01"); b.Next != "2027-02-01" {
+		t.Errorf("a date that came up is asked again: %s", b.Next)
+	}
+}
+
 func TestDowntimeOpensEveryRound(t *testing.T) {
 	w := setup(t)
 	if w.at("2027-03-05 12:00") != 1 || len(w.store.Read().Bill(w.bill).Rounds) != 3 {

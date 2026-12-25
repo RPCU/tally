@@ -423,7 +423,7 @@ func (s *Server) deleteBill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteRound(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "delete round", func(d *bill.Data) error { return d.DeleteRound(r.PathValue("bill"), r.PathValue("round")) })
+	s.change(w, r, "delete round", func(d *bill.Data) error { return d.DeleteRound(r.PathValue("bill"), r.PathValue("round"), s.today()) })
 }
 
 // test sends a message that tags nobody.
