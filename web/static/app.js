@@ -81,13 +81,13 @@ function toast(text, bad) {
   toasts.append(t)
   setTimeout(() => t.remove(), bad ? 8000 : 4000)
 }
-function confirm(title, text, action, run) {
+function confirm(title, text, action, run, tone = 'danger') {
   const d = $('confirm')
   d.replaceChildren(
     el('h2', { id: 'confirm-title' }, title), el('p', {}, text),
     el('div', { class: 'modal-act' },
       el('button', { class: 'btn', type: 'button', autofocus: true, onclick: () => d.close() }, 'Cancel'),
-      el('button', { class: 'btn danger', type: 'button', onclick: () => { d.close(); run() } }, action)))
+      el('button', { class: `btn ${tone}`, type: 'button', onclick: () => { d.close(); run() } }, action)))
   d.showModal()
 }
 
@@ -114,6 +114,13 @@ function draw() {
   $('bills').replaceChildren(...bills.map(card))
 }
 
+function remind(b, open) {
+  const who = [...new Set(open.flatMap((r) => r.dues.filter(missing).map((d) => d.person)))]
+  const text = who.length ? `${and.format(who.map(name))} will be tagged on Discord. This replaces today's reminder if it hasn't gone out yet.`
+    : `Nobody owes anything right now, so this asks for ${day(b.next)} early. Reminders then go out every day until everyone paid.`
+  confirm(`Remind about ${b.name} now?`, text, 'Send', () => change(`/api/bills/${b.id}/remind`, 'POST', undefined, 'Reminder sent'), 'primary')
+}
+
 function card(b) {
   const open = b.rounds.filter(isOpen).reverse()
   const past = b.rounds.filter((r) => !isOpen(r)).reverse()
@@ -134,6 +141,7 @@ function card(b) {
       el('p', {}, b.owners.length ? `Owned by ${and.format(b.owners.map(name))}` : 'No owner: nobody can undo a payment.'),
       state.me.admin && !b.channel && el('p', { class: 'problem' }, 'No Discord channel: nobody gets reminders.'),
       b.problem && el('p', { class: 'problem' }, `Last reminder not sent: ${b.problem}. Trying again.`),
+      b.channel && (b.owner || state.me.admin) && (open.length > 0 || b.next) && el('button', { class: 'btn now', type: 'button', onclick: () => remind(b, open) }, 'Remind now'),
       past.length > 0 && el('details', {}, el('summary', {}, plural(past.length, 'earlier date')),
         el('ul', { class: 'old' }, past.map((r) => el('li', {}, el('span', {}, day(r.date)),
           b.owner && el('button', { class: 'btn quiet', type: 'button', onclick: () => details(b, r) }, 'Details')))))))

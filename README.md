@@ -6,6 +6,8 @@ Shared bills: who pays what, when it comes up, and who has paid.
   or every few weeks, months or years) and a Discord channel.
 - On the day, a message goes to the channel. It goes out again every day until
   everyone paid, and only tags the people who still have to.
+- **Remind now** sends the day's message at once. If nobody owes anything, it
+  asks for the next date early. For admins and the bill's owners.
 - People click **I paid** on the message, or on the page. Discord says who
   clicked, so nobody can answer for someone else.
 - The bill's **owners** can mark others as paid and undo a payment. Nobody

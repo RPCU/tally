@@ -29,6 +29,7 @@ type Server struct {
 	log    *slog.Logger
 	store  *bill.Store
 	chat   Chat
+	remind *bill.Reminders
 	auth   *auth.Auth // nil in demo mode
 	assets map[string]asset
 	notice *template.Template
@@ -63,11 +64,11 @@ type Channel struct {
 }
 
 // New prepares the server. a may be nil only in demo mode.
-func New(cfg config.Config, log *slog.Logger, store *bill.Store, chat Chat, a *auth.Auth) (*Server, error) {
+func New(cfg config.Config, log *slog.Logger, store *bill.Store, chat Chat, remind *bill.Reminders, a *auth.Auth) (*Server, error) {
 	if a == nil && !cfg.Demo {
 		return nil, errors.New("sign-in is required outside demo mode")
 	}
-	s := &Server{cfg: cfg, log: log, store: store, chat: chat, auth: a, assets: map[string]asset{}}
+	s := &Server{cfg: cfg, log: log, store: store, chat: chat, remind: remind, auth: a, assets: map[string]asset{}}
 	err := fs.WalkDir(web.FS, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -97,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.private(func(w http.ResponseWriter, r *http.Request) { s.asset(w, r, "index.html") }))
 	mux.HandleFunc("GET /api/state", s.private(s.state))
 	mux.HandleFunc("PUT /api/bills/{bill}/rounds/{round}/paid/{person}", s.private(s.setPaid))
+	mux.HandleFunc("POST /api/bills/{bill}/remind", s.private(s.remindNow))
 
 	mux.HandleFunc("POST /api/people", s.admin(s.savePerson))
 	mux.HandleFunc("PUT /api/people/{person}", s.admin(s.savePerson))
@@ -346,6 +348,36 @@ func (s *Server) setPaid(w http.ResponseWriter, r *http.Request) {
 		}
 		return d.SetPaid(b.ID, r.PathValue("round"), r.PathValue("person"), *in.Paid, p.ID, time.Now())
 	})
+}
+
+// remindNow is for admins and the bill's owners.
+func (s *Server) remindNow(w http.ResponseWriter, r *http.Request) {
+	u, d := user(r), s.store.Read()
+	b, p := d.Bill(r.PathValue("bill")), d.ByAccount(u.Subject)
+	if b == nil || (!u.Admin && (p == nil || !b.Involves(p.ID))) {
+		fail(w, http.StatusNotFound, bill.ErrNotFound.Error())
+		return
+	}
+	if !u.Admin && !slices.Contains(b.Owners, p.ID) {
+		fail(w, http.StatusForbidden, bill.ErrForbidden.Error())
+		return
+	}
+	err := s.remind.Now(r.Context(), b.ID, time.Now())
+	var send *bill.SendError
+	var save *bill.SaveError
+	switch {
+	case err == nil:
+		s.log.Info("audit", "action", "remind now", "user", u.Subject, "bill", b.ID)
+		s.state(w, r)
+	case errors.As(err, &send):
+		s.log.Warn("remind now", "bill", b.ID, "error", err)
+		fail(w, http.StatusBadGateway, err.Error())
+	case errors.As(err, &save):
+		s.log.Warn("remind now", "bill", b.ID, "error", err)
+		fail(w, http.StatusInternalServerError, "Could not save. The app's logs have the details.")
+	default:
+		fail(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 func (s *Server) savePerson(w http.ResponseWriter, r *http.Request) {

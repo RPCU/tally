@@ -29,7 +29,7 @@ func start(t *testing.T, demoMode bool) (*httptest.Server, *bill.Store) {
 		}
 	}
 	store := demo.Store()
-	s, err := server.New(cfg, log, store, demo.Chat{Log: log}, a)
+	s, err := server.New(cfg, log, store, demo.Chat{Log: log}, &bill.Reminders{Store: store, Sender: demo.Chat{Log: log}, Location: time.UTC, Log: log}, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +64,7 @@ var routes = [][2]string{
 	{"PUT", "/api/bills/x"},
 	{"DELETE", "/api/bills/x"},
 	{"POST", "/api/bills/x/test"},
+	{"POST", "/api/bills/x/remind"},
 	{"DELETE", "/api/bills/x/rounds/x"},
 }
 
@@ -83,7 +84,7 @@ func TestSignInRequired(t *testing.T) {
 	if code, _ := call(t, srv, "GET", "/healthz", ""); code != 200 {
 		t.Errorf("healthz: %d", code)
 	}
-	if _, err := server.New(config.Config{}, slog.New(slog.DiscardHandler), nil, nil, nil); err == nil {
+	if _, err := server.New(config.Config{}, slog.New(slog.DiscardHandler), nil, nil, nil, nil); err == nil {
 		t.Error("starts without sign-in")
 	}
 }
@@ -101,6 +102,12 @@ func TestAdminWork(t *testing.T) {
 	}
 	b := store.Read().Bills[0]
 	open := b.Rounds[len(b.Rounds)-1]
+	if code, body := call(t, srv, "POST", "/api/bills/"+b.ID+"/remind", ""); code != 200 || store.Read().Bills[0].LastSent == "" {
+		t.Errorf("remind: %d %s", code, body)
+	}
+	if code, body := call(t, srv, "POST", "/api/bills/"+store.Read().Bills[1].ID+"/remind", ""); code != 400 {
+		t.Errorf("remind without a channel: %d %s", code, body)
+	}
 	path := "/api/bills/" + b.ID + "/rounds/" + open.ID + "/paid/" + b.Shares[2].Person
 	if code, body := call(t, srv, "PUT", path, `{"paid":true}`); code != 200 || store.Read().Bills[0].Rounds[len(b.Rounds)-1].Open() {
 		t.Errorf("paid: %d %s", code, body)

@@ -51,7 +51,8 @@ func Execute(args []string) int {
 
 func newServer(ctx context.Context, cfg config.Config, log *slog.Logger) (*server.Server, error) {
 	if cfg.Demo {
-		return server.New(cfg, log, demo.Store(), demo.Chat{Log: log}, nil)
+		store, chat := demo.Store(), demo.Chat{Log: log}
+		return server.New(cfg, log, store, chat, &bill.Reminders{Store: store, Sender: chat, Location: cfg.Location, Log: log}, nil)
 	}
 	store, err := bill.Open(cfg.DataFile)
 	if err != nil {
@@ -68,7 +69,7 @@ func newServer(ctx context.Context, cfg config.Config, log *slog.Logger) (*serve
 	go bot.Run(ctx)
 	reminders := &bill.Reminders{Store: store, Sender: bot, Location: cfg.Location, Log: log}
 	go reminders.Run(ctx)
-	return server.New(cfg, log, store, bot, a)
+	return server.New(cfg, log, store, bot, reminders, a)
 }
 
 func serve(log *slog.Logger) error {

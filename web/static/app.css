@@ -129,6 +129,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .dues .btn { min-width: 92px; }
 .b-foot { padding: 12px 22px 14px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13.5px; }
 .b-foot p + p, .b-foot details { margin-top: 6px; }
+.b-foot .now { margin-top: 12px; }
 .b-foot .problem { color: var(--bad); }
 .old { margin-top: 8px; list-style: none; padding: 0; }
 .old li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }

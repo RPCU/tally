@@ -380,15 +380,20 @@ func (d *Data) Claim(id, round, discord string, now time.Time) error {
 // open starts the rounds that are due.
 func (b *Bill) open(today, clock string) {
 	for b.Next != "" && (b.Next < today || (b.Next == today && clock >= b.Schedule.At)) {
-		dues := make([]Due, len(b.Shares))
-		for i, s := range b.Shares {
-			dues[i] = Due{Share: s}
-		}
-		b.Rounds = append(b.Rounds, Round{ID: newID(), Date: b.Next, Dues: dues})
-		if b.Schedule.Every == 0 {
-			b.Next = ""
-			return
-		}
-		b.Next = b.Schedule.next(dayAfter(b.Next))
+		b.openNext()
 	}
+}
+
+// openNext starts the next round, whatever its date.
+func (b *Bill) openNext() {
+	dues := make([]Due, len(b.Shares))
+	for i, s := range b.Shares {
+		dues[i] = Due{Share: s}
+	}
+	b.Rounds = append(b.Rounds, Round{ID: newID(), Date: b.Next, Dues: dues})
+	if b.Schedule.Every == 0 {
+		b.Next = ""
+		return
+	}
+	b.Next = b.Schedule.next(dayAfter(b.Next))
 }

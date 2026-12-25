@@ -168,6 +168,46 @@ func TestFailedMessageIsRetried(t *testing.T) {
 	}
 }
 
+func TestRemindNow(t *testing.T) {
+	w := setup(t)
+	remind := func(when string) error {
+		now, err := time.ParseInLocation("2006-01-02 15:04", when, w.m.Location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.m.Now(t.Context(), w.bill, now)
+	}
+	// Nothing is due: the next date is asked early, unless the message fails.
+	w.out.err = errors.New("down")
+	var failed *SendError
+	if err := remind("2026-12-25 09:00"); !errors.As(err, &failed) {
+		t.Errorf("no send error: %v", err)
+	}
+	if b := w.store.Read().Bill(w.bill); b.Next != "2027-01-01" || len(b.Rounds) != 0 {
+		t.Errorf("a failed message asked for money: %+v", b)
+	}
+	w.out.err = nil
+	if err := remind("2026-12-25 09:00"); err != nil {
+		t.Fatal(err)
+	}
+	w.expect("2027-01-01 B", "2027-01-01 C")
+	if next := w.store.Read().Bill(w.bill).Next; next != "2027-02-01" {
+		t.Error(next)
+	}
+	// It replaces the message of the day, and asks nobody who paid.
+	if w.at("2026-12-25 10:00") != 0 || w.at("2026-12-26 10:00") != 1 {
+		t.Error("the day got two messages, or the next none")
+	}
+	w.pay(0, "B", true)
+	if err := remind("2026-12-26 18:00"); err != nil {
+		t.Fatal(err)
+	}
+	w.expect("2027-01-01 C")
+	if w.at("2027-01-01 10:00") != 1 || len(w.store.Read().Bill(w.bill).Rounds) != 1 {
+		t.Error("the date asked early came up again")
+	}
+}
+
 func TestDowntimeOpensEveryRound(t *testing.T) {
 	w := setup(t)
 	if w.at("2027-03-05 12:00") != 1 || len(w.store.Read().Bill(w.bill).Rounds) != 3 {

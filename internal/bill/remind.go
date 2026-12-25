@@ -2,8 +2,10 @@ package bill
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -65,6 +67,8 @@ type Reminders struct {
 	Sender   Sender
 	Location *time.Location
 	Log      *slog.Logger
+
+	mu sync.Mutex // one message at a time, or a day could get two
 }
 
 // Run checks the bills every 30 seconds.
@@ -83,6 +87,8 @@ func (m *Reminders) Run(ctx context.Context) {
 
 // Tick does what is due at that moment.
 func (m *Reminders) Tick(ctx context.Context, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	local := now.In(m.Location)
 	today, clock := local.Format(time.DateOnly), local.Format("15:04")
 
@@ -138,3 +144,61 @@ func (m *Reminders) Tick(ctx context.Context, now time.Time) {
 		}
 	}
 }
+
+// Now sends a bill's message at once, in place of today's. If nobody owes
+// anything, it asks for the next date early.
+func (m *Reminders) Now(ctx context.Context, id string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	early := ""
+	err := m.Store.Update(func(d *Data) error {
+		b := d.Bill(id)
+		switch {
+		case b == nil:
+			return ErrNotFound
+		case b.Channel == "":
+			return errors.New("This bill has no Discord channel yet.")
+		case slices.ContainsFunc(b.Rounds, Round.Open):
+			return nil
+		case b.Next == "":
+			return errors.New("Everyone paid, and this bill doesn't come back.")
+		}
+		early = b.Next
+		b.openNext()
+		if !b.Rounds[len(b.Rounds)-1].Open() {
+			return errors.New("Nobody has anything to pay on this bill.")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	d := m.Store.Read()
+	b := d.Bill(id)
+	if b == nil {
+		return ErrNotFound
+	}
+	sent := m.Sender.Send(ctx, d.Reminder(b))
+	err = m.Store.Update(func(d *Data) error {
+		b := d.Bill(id)
+		switch {
+		case b == nil:
+		case sent == nil:
+			b.LastSent, b.Problem, b.Retry = now.In(m.Location).Format(time.DateOnly), "", time.Time{}
+		case early != "":
+			// Nobody was told: as if it had not been asked.
+			b.Next = early
+			b.Rounds = slices.DeleteFunc(b.Rounds, func(r Round) bool { return r.Date == early })
+		}
+		return nil
+	})
+	if sent != nil {
+		return &SendError{sent}
+	}
+	return err
+}
+
+// SendError means the message didn't go out.
+type SendError struct{ Err error }
+
+func (e *SendError) Error() string { return "Not sent: " + e.Err.Error() + "." }
