@@ -23,7 +23,14 @@ const (
 	maxDescription = 3800 // Discord allows 4096
 	maxButtons     = 25
 	permissions    = discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks
-	color          = 0x4FB3E8
+
+	// The RPCU homepage's colours.
+	blue  = 0x42B0E5
+	amber = 0xF3B34C
+	green = 0x37BE99
+
+	// The page itself is internal: Discord can't load its images.
+	icon = "https://raw.githubusercontent.com/RPCU/tally/main/web/static/app-icon.png"
 )
 
 // Bot is the Discord side of the app.
@@ -121,25 +128,36 @@ type message struct {
 	mentions *discordgo.MessageAllowedMentions
 }
 
+// card is the frame every message shares.
+func card(title, page, text string, color int) *discordgo.MessageEmbed {
+	return &discordgo.MessageEmbed{
+		Author: &discordgo.MessageEmbedAuthor{Name: "Tally", IconURL: icon},
+		Title:  title, URL: page, Description: text, Color: color,
+	}
+}
+
 func build(r bill.Reminder, page string) message {
 	// Nobody but the listed users, whatever the names contain.
 	m := message{mentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
+	name := escaper.Replace(r.Bill)
 	if r.Test {
-		m.content = "Test message from Tally: reminders for **" + escaper.Replace(r.Bill) + "** will arrive here."
+		m.embeds = []*discordgo.MessageEmbed{card("👋 "+name, page, "This is a test: reminders for this bill will arrive here.", blue)}
 		return m
 	}
 	if len(r.Rounds) == 0 {
-		m.content = "✅ **" + escaper.Replace(r.Bill) + "**: everyone paid, thank you!"
+		m.embeds = []*discordgo.MessageEmbed{card("🎉 "+name, page, "Everyone has paid, thank you!", green)}
 		return m
 	}
 	var tags, lines []string
+	var left int64
 	size, cut := 0, false
 	for i, o := range r.Rounds {
 		day, _ := time.Parse(time.DateOnly, o.Date)
 		var text strings.Builder
-		fmt.Fprintf(&text, "**%s**\n", day.Format("2 January 2006"))
+		fmt.Fprintf(&text, "**📅 %s**\n", day.Format("2 January 2006"))
 		for _, p := range o.Missing {
-			fmt.Fprintf(&text, "%s: %s\n", escaper.Replace(p.Name), money(p.Amount, r.Currency))
+			left += p.Amount
+			fmt.Fprintf(&text, "> ⏳ %s · **%s**\n", escaper.Replace(p.Name), money(p.Amount, r.Currency))
 			// Without a Discord ID, the name in plain text.
 			tag := escaper.Replace(p.Name)
 			if p.Discord != "" {
@@ -152,8 +170,11 @@ func build(r bill.Reminder, page string) message {
 				}
 			}
 		}
+		for _, p := range o.Paid {
+			fmt.Fprintf(&text, "> ✅ %s · paid\n", escaper.Replace(p))
+		}
 		// Oldest first; what doesn't fit is still tagged above.
-		if size += text.Len(); size > maxDescription-2*len(r.Note) || i >= maxButtons {
+		if size += text.Len(); size > maxDescription || i >= maxButtons {
 			if !cut {
 				lines = append(lines, fmt.Sprintf("…and %d more unpaid dates", len(r.Rounds)-i))
 			}
@@ -165,7 +186,9 @@ func build(r bill.Reminder, page string) message {
 		if len(r.Rounds) > 1 {
 			label += " " + day.Format("2 Jan 2006")
 		}
-		button := discordgo.Button{Label: label, Style: discordgo.SuccessButton, CustomID: "paid:" + r.ID + ":" + o.ID}
+		button := discordgo.Button{
+			Label: label, Style: discordgo.SuccessButton, CustomID: "paid:" + r.ID + ":" + o.ID, Emoji: &discordgo.ComponentEmoji{Name: "✅"},
+		}
 		if i%5 == 0 {
 			m.buttons = append(m.buttons, discordgo.ActionsRow{})
 		}
@@ -173,14 +196,18 @@ func build(r bill.Reminder, page string) message {
 		row.Components = append(row.Components, button)
 		m.buttons[len(m.buttons)-1] = row
 	}
-	if r.Note != "" {
-		lines = append(lines, escaper.Replace(r.Note))
-	}
-	m.content = "**" + escaper.Replace(r.Bill) + "** still has to be paid by " + strings.Join(tags, " ")
+	m.content = "👋 " + strings.Join(tags, " ")
 	if runes := []rune(m.content); len(runes) > 2000 {
 		m.content = string(runes[:1999]) + "…"
 	}
-	m.embeds = []*discordgo.MessageEmbed{{Title: r.Bill, URL: page, Description: strings.Join(lines, "\n"), Color: color}}
+	e := card("💸 "+name, page, strings.Join(lines, "\n"), amber)
+	e.Fields = []*discordgo.MessageEmbedField{{Name: "Still to pay", Value: money(left, r.Currency)}}
+	if r.Note != "" {
+		// Half of Discord's limit: escaping can double it.
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "How to pay", Value: escaper.Replace(r.Note)})
+	}
+	e.Footer = &discordgo.MessageEmbedFooter{Text: "Paid? Press the button. Otherwise, see you tomorrow!"}
+	m.embeds = []*discordgo.MessageEmbed{e}
 	return m
 }
 
@@ -252,8 +279,8 @@ func (b *Bot) answer(i *discordgo.Interaction) *discordgo.InteractionResponse {
 	// The message now lists who is left. An edit tags nobody again.
 	d := b.store.Read()
 	m := build(d.Reminder(d.Bill(part[1])), b.page)
-	if m.embeds == nil {
-		m.embeds, m.buttons = []*discordgo.MessageEmbed{}, []discordgo.MessageComponent{}
+	if m.buttons == nil {
+		m.buttons = []discordgo.MessageComponent{} // removes them
 	}
 	return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseUpdateMessage, Data: &discordgo.InteractionResponseData{
 		Content: m.content, Embeds: m.embeds, Components: m.buttons, AllowedMentions: &discordgo.MessageAllowedMentions{},

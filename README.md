@@ -2,8 +2,9 @@
 
 Shared bills: who pays what, when it comes up, and who has paid.
 
-- A bill has people, an amount for each (or an equal split), a schedule (once,
-  or every few weeks, months or years) and a Discord channel.
+- A bill has a total, people, an amount for each (or an equal split, redone when
+  people are added or removed), a schedule (once, or every few weeks, months or
+  years) and a Discord channel.
 - On the day, a message goes to the channel. It goes out again every day until
   everyone paid, and only tags the people who still have to.
 - **Remind now** sends the day's message at once. If nobody owes anything, it

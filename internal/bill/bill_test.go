@@ -383,3 +383,16 @@ func TestFile(t *testing.T) {
 		t.Error("a broken file is taken for an empty one")
 	}
 }
+
+func TestTotal(t *testing.T) {
+	d := &Data{People: []Person{{ID: "a", Name: "A"}}}
+	for total, ok := range map[int64]bool{0: true, 4590: true, -1: false, maxAmount*maxPeople + 1: false} {
+		s := Settings{
+			Name: "x", Currency: "EUR", Total: total, Shares: []Share{{Person: "a", Amount: 5}}, Owners: []string{"a"},
+			Schedule: Schedule{Start: "2027-01-01", At: "10:00"},
+		}
+		if err := d.check(&s); (err == nil) != ok {
+			t.Errorf("%d: %v", total, err)
+		}
+	}
+}

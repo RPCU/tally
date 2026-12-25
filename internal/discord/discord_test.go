@@ -27,7 +27,7 @@ func TestTagsOnlyTheMissing(t *testing.T) {
 	if strings.Count(m.content, "<@100000000000000001>") != 1 || !strings.Contains(m.content, `Rob\_in`) || strings.Contains(m.content, "@everyone") {
 		t.Error(m.content)
 	}
-	if d := m.embeds[0].Description; !strings.Contains(d, "Sam: €12.34") || !strings.Contains(d, "€0.05") || !strings.Contains(d, "1 February 2027") {
+	if d := m.embeds[0].Description; !strings.Contains(d, "> ⏳ Sam · **€12.34**") || !strings.Contains(d, "€0.05") || !strings.Contains(d, "1 February 2027") {
 		t.Error(d)
 	}
 	row := m.buttons[0].(discordgo.ActionsRow).Components
@@ -97,7 +97,7 @@ func TestClick(t *testing.T) {
 	}
 	a = bot.answer(click(button, "100000000000000002"))
 	b, _ := json.Marshal(a)
-	if !strings.Contains(a.Data.Content, "everyone paid") || !strings.Contains(string(b), `"components":[]`) || !strings.Contains(string(b), `"embeds":[]`) {
+	if !strings.Contains(string(b), "Everyone has paid") || !strings.Contains(string(b), `"components":[]`) || strings.Contains(string(b), "<@") {
 		t.Errorf("%s", b)
 	}
 }

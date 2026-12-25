@@ -208,7 +208,9 @@ function editBill(b) {
     unit: el('select', { 'aria-label': 'Repeats' }, options([['once', 'Never, just once'], ['week', 'week(s)'], ['month', 'month(s)'], ['year', 'year(s)']], v.schedule.every ? v.schedule.unit : 'once')),
     paused: el('input', { type: 'checkbox', checked: v.paused }),
     current: el('input', { type: 'checkbox', checked: true }),
-    split: el('input', { inputmode: 'decimal', placeholder: 'Total, e.g. 45.90', 'aria-label': 'Total to split' }),
+    // Bills from before totals were kept: what their shares add up to.
+    total: el('input', { inputmode: 'decimal', placeholder: 'Total, e.g. 45.90', 'aria-label': 'Total of the bill', value: plain(v.total || v.shares.reduce((n, s) => n + s.amount, 0)) }),
+    even: el('input', { type: 'checkbox', checked: Math.max(...v.shares.map((s) => s.amount), 0) - Math.min(...v.shares.map((s) => s.amount)) <= 1 || !b }),
   }
   const known = state.discord.channels
   const channels = [['', 'No reminders'], ...known.map((c) => [c.id, c.name])]
@@ -220,14 +222,23 @@ function editBill(b) {
   const read = () => [...rows.children].map((r) => r.read())
   const sum = () => {
     const all = read()
-    total.textContent = all.some((s) => s.amount === null) ? 'Check the amounts' : money(all.reduce((n, s) => n + s.amount, 0), f.currency.value)
+    if (all.some((s) => s.amount === null)) return void (total.textContent = 'Check the amounts')
+    const shared = all.reduce((n, s) => n + s.amount, 0)
+    const off = (cents(f.total.value) || shared) - shared
+    total.textContent = money(shared, f.currency.value) + (off ? ` · ${money(Math.abs(off), f.currency.value)} ${off > 0 ? 'left to share' : 'too much'}` : '')
+  }
+  const split = () => {
+    const c = cents(f.total.value)
+    const n = rows.children.length
+    if (f.even.checked && c) [...rows.children].forEach((r, i) => r.write(Math.floor(c / n) + (i < c % n ? 1 : 0)))
+    sum()
   }
   const addRow = (s) => {
     const who = el('select', { 'aria-label': 'Person' }, options(state.people.map((p) => [p.id, p.name]), s.person))
-    const amount = el('input', { inputmode: 'decimal', value: plain(s.amount), 'aria-label': 'Amount', oninput: sum })
+    const amount = el('input', { inputmode: 'decimal', value: plain(s.amount), 'aria-label': 'Amount', oninput: () => { f.even.checked = false; sum() } })
     const payer = el('input', { type: 'checkbox', checked: s.payer })
     const row = el('div', { class: 'share' }, who, amount, el('label', { class: 'check', title: 'Pays the bill itself, so is never asked for money' }, payer, 'Pays it'),
-      iconBtn('close', 'Remove', () => { row.remove(); sum() }))
+      iconBtn('close', 'Remove', () => { row.remove(); split() }))
     row.read = () => ({ person: who.value, amount: cents(amount.value), payer: payer.checked })
     row.write = (c) => { amount.value = plain(c) }
     rows.append(row)
@@ -238,17 +249,12 @@ function editBill(b) {
     const free = state.people.find((p) => !used.includes(p.id))
     if (!free) return toast('Everyone is on the bill already. Add more people first.', true)
     addRow({ person: free.id, amount: 0, payer: false })
-    sum()
+    split()
   }
   if (!b) more()
-  const split = () => {
-    const c = cents(f.split.value)
-    const n = rows.children.length
-    if (c === null || !n) return toast('Type the total to split, for example 45.90.', true)
-    ;[...rows.children].forEach((r, i) => r.write(Math.floor(c / n) + (i < c % n ? 1 : 0)))
-    sum()
-  }
   f.currency.addEventListener('change', sum)
+  f.total.addEventListener('input', split)
+  f.even.addEventListener('change', split)
   const repeat = () => { f.every.hidden = f.unit.value === 'once' }
   f.unit.addEventListener('change', repeat)
   repeat()
@@ -262,8 +268,10 @@ function editBill(b) {
     e.preventDefault()
     const shares = read()
     if (shares.some((s) => s.amount === null)) return toast('Check the amounts.', true)
+    const all = cents(f.total.value || '0')
+    if (all === null) return toast('Check the total.', true)
     const body = {
-      name: f.name.value, note: f.note.value, currency: f.currency.value, channel: f.channel.value, paused: f.paused.checked, shares,
+      total: all, name: f.name.value, note: f.note.value, currency: f.currency.value, channel: f.channel.value, paused: f.paused.checked, shares,
       owners: owners.map((o) => o.firstChild).filter((o) => o.checked).map((o) => o.value),
       schedule: { start: f.start.value, every: f.unit.value === 'once' ? 0 : +f.every.value, unit: f.unit.value === 'once' ? '' : f.unit.value, at: f.at.value },
     }
@@ -276,8 +284,8 @@ function editBill(b) {
     field('Name', f.name),
     el('fieldset', {}, el('legend', {}, 'Who pays what'), rows,
       el('div', { class: 'line' }, el('button', { class: 'btn fit', type: 'button', onclick: more }, 'Add a person')),
-      el('div', { class: 'line' }, f.split, el('div', { class: 'fit' }, f.currency), el('button', { class: 'btn fit', type: 'button', onclick: split }, 'Split equally')),
-      el('div', { class: 'total' }, el('span', {}, 'Total'), total),
+      el('div', { class: 'line' }, f.total, el('div', { class: 'fit' }, f.currency), el('label', { class: 'check fit' }, f.even, 'Split equally')),
+      el('div', { class: 'total' }, el('span', {}, 'Shared'), total),
       latest && isOpen(latest) && el('label', { class: 'check' }, f.current, `Also change ${day(latest.date)}, for those who haven't paid`)),
     el('fieldset', {}, el('legend', {}, 'When'),
       el('div', { class: 'line' }, field('First date', f.start), field('Time', f.at)),

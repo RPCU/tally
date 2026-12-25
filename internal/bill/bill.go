@@ -89,8 +89,10 @@ type Settings struct {
 	Note     string `json:"note"`
 	Currency string `json:"currency"`
 	// Channel is the Discord channel the reminders go to; empty sends none.
-	Channel string  `json:"channel"`
-	Shares  []Share `json:"shares"`
+	Channel string `json:"channel"`
+	// Total is what the bill costs, to split again when people change. 0: unknown.
+	Total  int64   `json:"total"`
+	Shares []Share `json:"shares"`
 	// Owners are the only people who can mark others as paid, and undo it.
 	Owners   []string `json:"owners"`
 	Schedule Schedule `json:"schedule"`
@@ -225,6 +227,9 @@ func (d *Data) check(s *Settings) error {
 	}
 	if s.Channel != "" && !discordID.MatchString(s.Channel) {
 		return errors.New("Choose a Discord channel.")
+	}
+	if s.Total < 0 || s.Total > maxAmount*maxPeople {
+		return errors.New("Check the total.")
 	}
 	if len(s.Shares) == 0 || len(s.Shares) > maxPeople || len(s.Owners) > maxPeople {
 		return errors.New("Add between 1 and 50 people.")

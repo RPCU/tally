@@ -23,6 +23,7 @@ type OpenRound struct {
 	ID      string
 	Date    string
 	Missing []Missing
+	Paid    []string // names
 }
 
 // Reminder is what a message says.
@@ -51,8 +52,12 @@ func (d *Data) Reminder(b *Bill) Reminder {
 		}
 		n := OpenRound{ID: o.ID, Date: o.Date}
 		for _, due := range o.Dues {
-			if p := d.Person(due.Person); due.missing() && p != nil {
+			switch p := d.Person(due.Person); {
+			case p == nil:
+			case due.missing():
 				n.Missing = append(n.Missing, Missing{Name: p.Name, Discord: p.Discord, Amount: due.Amount})
+			case due.Paid && !due.Payer:
+				n.Paid = append(n.Paid, p.Name)
 			}
 		}
 		r.Rounds = append(r.Rounds, n)
