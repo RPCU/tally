@@ -45,6 +45,8 @@ type userKey struct{}
 // Chat is where the reminders go.
 type Chat interface {
 	bill.Sender
+	// Refresh brings the last message about a bill in line with it.
+	Refresh(bill string)
 	Status() ChatStatus
 }
 
@@ -255,7 +257,7 @@ func read(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // change applies f, records who did it and answers with the new state.
-func (s *Server) change(w http.ResponseWriter, r *http.Request, action string, f func(*bill.Data) error) {
+func (s *Server) change(w http.ResponseWriter, r *http.Request, action string, f func(*bill.Data) error) bool {
 	err := s.store.Update(f)
 	var save *bill.SaveError
 	switch {
@@ -271,6 +273,14 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, action string, f
 		fail(w, http.StatusInternalServerError, "Could not save. The app's logs have the details.")
 	default:
 		fail(w, http.StatusBadRequest, err.Error())
+	}
+	return err == nil
+}
+
+// changeRound is change for what a reminder says: the one on Discord follows.
+func (s *Server) changeRound(w http.ResponseWriter, r *http.Request, action string, f func(*bill.Data) error) {
+	if s.change(w, r, action, f) {
+		go s.chat.Refresh(r.PathValue("bill"))
 	}
 }
 
@@ -337,7 +347,7 @@ func (s *Server) setPaid(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Say whether it is paid.")
 		return
 	}
-	s.change(w, r, "set paid", func(d *bill.Data) error {
+	s.changeRound(w, r, "set paid", func(d *bill.Data) error {
 		p := d.ByAccount(user(r).Subject)
 		b := d.Bill(r.PathValue("bill"))
 		if b == nil || (!user(r).Admin && (p == nil || !b.Involves(p.ID))) {
@@ -414,7 +424,7 @@ func (s *Server) editBill(w http.ResponseWriter, r *http.Request) {
 		Current bool `json:"current"`
 	}
 	if read(w, r, &in) {
-		s.change(w, r, "edit bill", func(d *bill.Data) error { return d.EditBill(r.PathValue("bill"), in.Settings, s.today(), in.Current) })
+		s.changeRound(w, r, "edit bill", func(d *bill.Data) error { return d.EditBill(r.PathValue("bill"), in.Settings, s.today(), in.Current) })
 	}
 }
 
@@ -423,7 +433,7 @@ func (s *Server) deleteBill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteRound(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "delete round", func(d *bill.Data) error { return d.DeleteRound(r.PathValue("bill"), r.PathValue("round"), s.today()) })
+	s.changeRound(w, r, "delete round", func(d *bill.Data) error { return d.DeleteRound(r.PathValue("bill"), r.PathValue("round"), s.today()) })
 }
 
 // test sends a message that tags nobody.
@@ -437,7 +447,7 @@ func (s *Server) test(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "This bill has no Discord channel yet.")
 		return
 	}
-	if err := s.chat.Send(r.Context(), bill.Reminder{Channel: b.Channel, Bill: b.Name, Test: true}); err != nil {
+	if _, err := s.chat.Send(r.Context(), bill.Reminder{Channel: b.Channel, Bill: b.Name, Test: true}); err != nil {
 		s.log.Warn("test message", "bill", b.ID, "error", err)
 		fail(w, http.StatusBadGateway, "Not sent: "+err.Error()+".")
 		return

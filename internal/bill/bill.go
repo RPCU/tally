@@ -102,6 +102,12 @@ type Settings struct {
 	Paused   bool     `json:"paused"`
 }
 
+// Message is where a reminder is on Discord.
+type Message struct {
+	Channel string `json:"channel"`
+	ID      string `json:"id"`
+}
+
 // Bill is a bill and its history, oldest round first.
 type Bill struct {
 	ID string `json:"id"`
@@ -109,6 +115,8 @@ type Bill struct {
 	Next     string  `json:"next"`
 	Rounds   []Round `json:"rounds"`
 	LastSent string  `json:"lastSent"`
+	// Message is the last reminder, to keep it up to date.
+	Message Message `json:"message,omitzero"`
 	// Problem is why the last message didn't go out.
 	Problem string    `json:"problem"`
 	Retry   time.Time `json:"retry,omitzero"`
