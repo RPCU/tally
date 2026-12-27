@@ -343,6 +343,56 @@ func TestEdit(t *testing.T) {
 	}
 }
 
+func TestTimeOfDayKeepsTheDates(t *testing.T) {
+	w := setup(t)
+	s := w.settings()
+	s.Schedule.At = "18:00"
+	next := func(today string) string {
+		w.do(func(d *Data) error { return d.EditBill(w.bill, s, today, false) })
+		return w.store.Read().Bill(w.bill).Next
+	}
+	// January and February are asked early, then January is taken back.
+	for range 2 {
+		if err := w.m.Now(t.Context(), w.bill, time.Date(2026, 12, 25, 11, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+		n := len(w.store.Read().Bill(w.bill).Rounds) - 1
+		w.pay(n, "B", true)
+		w.pay(n, "C", true)
+	}
+	w.do(func(d *Data) error { return d.DeleteRound(w.bill, d.Bill(w.bill).Rounds[0].ID, "2026-12-25") })
+	if got := next("2026-12-25"); got != "2027-01-01" {
+		t.Errorf("January is lost: %s", got)
+	}
+	// A date that came up and was deleted is not asked again.
+	w.at("2027-01-01 18:00")
+	w.do(func(d *Data) error { return d.DeleteRound(w.bill, d.Bill(w.bill).Rounds[0].ID, "2027-01-01") })
+	s.Schedule.At = "20:00"
+	if got := next("2027-01-01"); got != "2027-03-01" {
+		t.Error(got)
+	}
+}
+
+func TestCurrencyOfWhatWasPaid(t *testing.T) {
+	w := setup(t)
+	w.at("2027-01-01 10:00")
+	s := w.settings()
+	edit := func(currency string) error {
+		s.Currency = currency
+		return w.store.Update(func(d *Data) error { return d.EditBill(w.bill, s, "2027-01-01", false) })
+	}
+	if err := edit("USD"); err != nil {
+		t.Errorf("a mistake can't be corrected: %v", err)
+	}
+	w.pay(0, "B", true)
+	if err := edit("EUR"); err == nil {
+		t.Error("euros became dollars")
+	}
+	if err := edit("USD"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestWhoCanSayWhat(t *testing.T) {
 	w := setup(t)
 	w.at("2027-01-01 10:00")
