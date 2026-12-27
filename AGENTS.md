@@ -23,7 +23,8 @@ devenv shell -- bash -c 'gofumpt -l . && go vet ./... && go test -race ./...'
   them and `parse` stays empty, so no name or note can tag anyone else.
 - People who aren't admins only get the bills they are part of. New routes go
   through `private` or `admin`, and in `TestSignInRequired`.
-- One replica: the data is one file, and two bots would remind twice.
+- One replica: the data is one file, and two bots would remind twice. During an
+  update the new process waits for the old one (`bill.Lock`).
 - Never log the bot's token or an interaction's address (`discord.safe`).
   OpenChoreo alerts on any `ERROR` log line: use Warn unless the app stops.
 - The CSP allows no inline script or style. Names go through `textContent`.

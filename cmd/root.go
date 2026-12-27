@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -49,10 +50,18 @@ func Execute(args []string) int {
 	}
 }
 
-func newServer(ctx context.Context, cfg config.Config, log *slog.Logger) (*server.Server, error) {
+// lockTimeout is longer than what Kubernetes leaves an old pod to stop.
+const lockTimeout = 45 * time.Second
+
+func newServer(ctx context.Context, cfg config.Config, log *slog.Logger, background *sync.WaitGroup) (*server.Server, error) {
 	if cfg.Demo {
 		store, chat := demo.Store(), demo.Chat{Log: log}
 		return server.New(cfg, log, store, chat, &bill.Reminders{Store: store, Sender: chat, Location: cfg.Location, Log: log}, nil)
+	}
+	wait, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	if err := bill.Lock(wait, cfg.DataFile); err != nil {
+		return nil, err
 	}
 	store, err := bill.Open(cfg.DataFile)
 	if err != nil {
@@ -66,9 +75,9 @@ func newServer(ctx context.Context, cfg config.Config, log *slog.Logger) (*serve
 	if err != nil {
 		return nil, err
 	}
-	go bot.Run(ctx)
+	background.Go(func() { bot.Run(ctx) })
 	reminders := &bill.Reminders{Store: store, Sender: bot, Location: cfg.Location, Log: log}
-	go reminders.Run(ctx)
+	background.Go(func() { reminders.Run(ctx) })
 	return server.New(cfg, log, store, bot, reminders, a)
 }
 
@@ -79,7 +88,8 @@ func serve(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv, err := newServer(ctx, cfg, log)
+	var background sync.WaitGroup
+	srv, err := newServer(ctx, cfg, log, &background)
 	if err != nil {
 		return err
 	}
@@ -103,5 +113,13 @@ func serve(log *slog.Logger) error {
 	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	return h.Shutdown(shutdown)
+	err = h.Shutdown(shutdown)
+	// A message on its way out has to be saved, or it goes out twice.
+	done := make(chan struct{})
+	go func() { background.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-shutdown.Done():
+	}
+	return err
 }

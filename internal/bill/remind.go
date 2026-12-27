@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const retryAfter = 5 * time.Minute
+const (
+	retryAfter  = 5 * time.Minute
+	sendTimeout = 20 * time.Second
+)
 
 // Missing is someone who still has to pay a round.
 type Missing struct {
@@ -74,6 +77,9 @@ type Reminders struct {
 	Log      *slog.Logger
 
 	mu sync.Mutex // one message at a time, or a day could get two
+	// sent is the last day of each bill's message, in case it can't be saved:
+	// everyone would be tagged again and again.
+	sent map[string]string
 }
 
 // Run checks the bills every 30 seconds.
@@ -88,6 +94,21 @@ func (m *Reminders) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// send posts a message. Once started it is not given up because the app stops
+// or the page closes: it may be out already, and has to be remembered.
+func (m *Reminders) send(ctx context.Context, r Reminder, today string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+	defer cancel()
+	err := m.Sender.Send(ctx, r)
+	if err == nil {
+		if m.sent == nil {
+			m.sent = map[string]string{}
+		}
+		m.sent[r.ID] = today
+	}
+	return err
 }
 
 // Tick does what is due at that moment.
@@ -117,17 +138,17 @@ func (m *Reminders) Tick(ctx context.Context, now time.Time) {
 	}
 
 	for _, b := range m.Store.Read().Bills {
+		if ctx.Err() != nil {
+			return
+		}
 		// Read again: someone may have paid while the previous message went out.
 		d := m.Store.Read()
 		cur := d.Bill(b.ID)
-		if cur == nil || cur.Paused || cur.Channel == "" || cur.LastSent >= today || clock < cur.Schedule.At || now.Before(cur.Retry) ||
+		if cur == nil || cur.Paused || cur.Channel == "" || max(cur.LastSent, m.sent[b.ID]) >= today || clock < cur.Schedule.At || now.Before(cur.Retry) ||
 			!slices.ContainsFunc(cur.Rounds, Round.Open) {
 			continue
 		}
-		sent := m.Sender.Send(ctx, d.Reminder(cur))
-		if ctx.Err() != nil && sent != nil {
-			return
-		}
+		sent := m.send(ctx, d.Reminder(cur), today)
 		if sent != nil {
 			m.Log.Warn("reminder not sent", "bill", b.ID, "error", sent)
 		} else {
@@ -183,13 +204,14 @@ func (m *Reminders) Now(ctx context.Context, id string, now time.Time) error {
 	if b == nil {
 		return ErrNotFound
 	}
-	sent := m.Sender.Send(ctx, d.Reminder(b))
+	today := now.In(m.Location).Format(time.DateOnly)
+	sent := m.send(ctx, d.Reminder(b), today)
 	err = m.Store.Update(func(d *Data) error {
 		b := d.Bill(id)
 		switch {
 		case b == nil:
 		case sent == nil:
-			b.LastSent, b.Problem, b.Retry = now.In(m.Location).Format(time.DateOnly), "", time.Time{}
+			b.LastSent, b.Problem, b.Retry = today, "", time.Time{}
 		case early != "":
 			// Nobody was told: as if it had not been asked.
 			b.Next = early
