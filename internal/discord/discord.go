@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -40,6 +41,7 @@ type Bot struct {
 	store   *bill.Store
 	log     *slog.Logger
 	session *discordgo.Session // nil without a token
+	edits   sync.Mutex         // the newest state has to be the last one sent
 }
 
 // New prepares the bot. Without a token it stays off.
@@ -242,15 +244,47 @@ func edited(r bill.Reminder, page string) message {
 }
 
 // Send posts a reminder.
-func (b *Bot) Send(ctx context.Context, r bill.Reminder) error {
+func (b *Bot) Send(ctx context.Context, r bill.Reminder) (string, error) {
 	if b.session == nil {
-		return errors.New("the Discord bot is not set up yet")
+		return "", errors.New("the Discord bot is not set up yet")
 	}
 	m := build(r, b.page)
-	_, err := b.session.ChannelMessageSendComplex(r.Channel, &discordgo.MessageSend{
+	sent, err := b.session.ChannelMessageSendComplex(r.Channel, &discordgo.MessageSend{
 		Content: m.content, Embeds: m.embeds, Components: m.buttons, AllowedMentions: m.mentions,
 	}, discordgo.WithContext(ctx))
-	return safe(err)
+	if err != nil {
+		return "", safe(err)
+	}
+	return sent.ID, nil
+}
+
+// Refresh edits the last message about a bill, so that it stops asking people
+// who paid on the page. It tags nobody.
+func (b *Bot) Refresh(id string) {
+	if b.session == nil {
+		return
+	}
+	b.edits.Lock()
+	defer b.edits.Unlock()
+	d := b.store.Read()
+	cur := d.Bill(id)
+	if cur == nil || cur.Message.ID == "" {
+		return
+	}
+	m := edited(d.Reminder(cur), b.page)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := b.session.ChannelMessageEditComplex(&discordgo.MessageEdit{
+		Channel: cur.Message.Channel, ID: cur.Message.ID, Content: &m.content, Embeds: &m.embeds, Components: &m.buttons, AllowedMentions: m.mentions,
+	}, discordgo.WithContext(ctx))
+	// Someone may have deleted it on Discord: that's fine.
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Response != nil && rest.Response.StatusCode == http.StatusNotFound {
+		return
+	}
+	if err != nil {
+		b.log.Warn("update the reminder", "bill", id, "error", safe(err))
+	}
 }
 
 // safe drops the address from an error (a button's holds a token) and puts the
@@ -281,8 +315,15 @@ func (b *Bot) clicked(i *discordgo.Interaction) {
 	if i.Type != discordgo.InteractionMessageComponent {
 		return
 	}
-	if err := b.session.InteractionRespond(i, b.answer(i)); err != nil {
+	a := b.answer(i)
+	if err := b.session.InteractionRespond(i, a); err != nil {
 		b.log.Warn("answer a click", "error", safe(err))
+	}
+	// The button of an older message was pressed: the last one follows.
+	if id := strings.Split(i.MessageComponentData().CustomID, ":"); a.Type == discordgo.InteractionResponseUpdateMessage && i.Message != nil {
+		if cur := b.store.Read().Bill(id[1]); cur != nil && cur.Message.ID != i.Message.ID {
+			b.Refresh(id[1])
+		}
 	}
 }
 

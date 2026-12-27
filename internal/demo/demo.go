@@ -67,10 +67,13 @@ func must(err error) {
 type Chat struct{ Log *slog.Logger }
 
 // Send logs that a message would have gone out.
-func (s Chat) Send(_ context.Context, r bill.Reminder) error {
+func (s Chat) Send(_ context.Context, r bill.Reminder) (string, error) {
 	s.Log.Info("demo: nothing sent", "bill", r.Bill, "test", r.Test)
-	return nil
+	return "", nil
 }
+
+// Refresh has no message to change.
+func (s Chat) Refresh(string) {}
 
 // Status lists made-up channels.
 func (s Chat) Status() server.ChatStatus {

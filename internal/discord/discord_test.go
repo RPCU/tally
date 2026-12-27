@@ -3,7 +3,10 @@ package discord
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -114,6 +117,54 @@ func TestClick(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "Everyone has paid") || !strings.Contains(string(b), `"components":[]`) || strings.Contains(string(b), "<@") {
 		t.Errorf("%s", b)
+	}
+}
+
+// TestLastMessageFollows sends to a fake Discord, then pays on the page.
+func TestLastMessageFollows(t *testing.T) {
+	var calls []string
+	var last string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		calls, last = append(calls, r.Method+" "+r.URL.Path), string(b)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"77"}`)
+	}))
+	defer srv.Close()
+	defer func(old string) { discordgo.EndpointChannels = old }(discordgo.EndpointChannels)
+	discordgo.EndpointChannels = srv.URL + "/"
+
+	d := bill.Data{People: []bill.Person{{ID: "a", Name: "Sam", Discord: "100000000000000001"}, {ID: "b", Name: "Robin", Discord: "100000000000000002"}}}
+	id, err := d.AddBill(bill.Settings{
+		Name: "Hetzner", Currency: "EUR", Channel: "200000000000000000", Shares: []bill.Share{{Person: "a", Amount: 1}, {Person: "b", Amount: 1}},
+		Schedule: bill.Schedule{Start: "2027-01-01", At: "00:00"},
+	}, "2027-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, quiet := bill.Memory(d), slog.New(slog.DiscardHandler)
+	bot, err := New("token", "", store, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot.Refresh(id) // nothing was sent yet
+	now := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	(&bill.Reminders{Store: store, Sender: bot, Location: time.UTC, Log: quiet}).Tick(t.Context(), now)
+	for _, who := range []string{"a", "b"} {
+		if err := store.Update(func(d *bill.Data) error { return d.SetPaid(id, d.Bills[0].Rounds[0].ID, who, true, who, now) }); err != nil {
+			t.Fatal(err)
+		}
+		bot.Refresh(id)
+		if strings.Contains(last, "<@100000000000000001>") || !strings.Contains(last, `"parse":[]`) || strings.Contains(last, `"users"`) {
+			t.Error(last)
+		}
+	}
+	if !strings.Contains(last, "Everyone has paid") || !strings.Contains(last, `"components":[]`) || !strings.Contains(last, `"content":""`) {
+		t.Error(last)
+	}
+	want := "POST /200000000000000000/messages,PATCH /200000000000000000/messages/77,PATCH /200000000000000000/messages/77"
+	if got := strings.Join(calls, ","); got != want {
+		t.Error(got)
 	}
 }
 

@@ -21,6 +21,8 @@ devenv shell -- bash -c 'gofumpt -l . && go vet ./... && go test -race ./...'
   account) or on Discord (the clicker's ID, from Discord).
 - Reminders tag only people who still have to pay: `allowed_mentions` lists
   them and `parse` stays empty, so no name or note can tag anyone else.
+- A change to who has to pay goes through `changeRound`: the last reminder on
+  Discord is edited to match, without tagging anyone.
 - People who aren't admins only get the bills they are part of. New routes go
   through `private` or `admin`, and in `TestSignInRequired`.
 - One replica: the data is one file, and two bots would remind twice. During an

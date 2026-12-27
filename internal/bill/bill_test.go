@@ -39,9 +39,9 @@ type outbox struct {
 	err  error
 }
 
-func (o *outbox) Send(_ context.Context, r Reminder) error {
+func (o *outbox) Send(_ context.Context, r Reminder) (string, error) {
 	o.sent = append(o.sent, r)
-	return o.err
+	return "1", o.err
 }
 
 func (o *outbox) last() (names []string) {
@@ -185,9 +185,9 @@ func TestUnsavedMessageIsNotRepeated(t *testing.T) {
 // slow is a sender whose message takes until the app was told to stop.
 type slow struct{ stop context.CancelFunc }
 
-func (s slow) Send(ctx context.Context, _ Reminder) error {
+func (s slow) Send(ctx context.Context, _ Reminder) (string, error) {
 	s.stop()
-	return ctx.Err()
+	return "1", ctx.Err()
 }
 
 func TestStoppingKeepsWhatWasSent(t *testing.T) {

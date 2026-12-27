@@ -17,8 +17,9 @@ import (
 
 type noChat struct{}
 
-func (noChat) Send(context.Context, bill.Reminder) error { return nil }
-func (noChat) Status() ChatStatus                        { return ChatStatus{} }
+func (noChat) Send(context.Context, bill.Reminder) (string, error) { return "", nil }
+func (noChat) Refresh(string)                                      {}
+func (noChat) Status() ChatStatus                                  { return ChatStatus{} }
 
 func TestOthersOnlySeeTheirBills(t *testing.T) {
 	d := bill.Data{Accounts: []bill.Account{{Subject: "sam"}}}
