@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -111,6 +112,25 @@ func (b *Bot) Status() server.ChatStatus {
 
 var escaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`, "<", `\<`, "[", `\[`, "@", "@\u200b", "\n", " ")
 
+// The note keeps its lines, so what formats a line is escaped too.
+var noteEscaper = strings.NewReplacer(
+	`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`",
+	"|", `\|`, "<", `\<`, "[", `\[`, "#", `\#`, "> ", `\> `, "- ", `\- `,
+)
+
+// A backslash in a link would become part of its address.
+var link = regexp.MustCompile(`https?://[\w.~:/?#@!$&'()*+,;=%-]+`)
+
+func escapeNote(s string) string {
+	var out strings.Builder
+	last := 0
+	for _, at := range link.FindAllStringIndex(s, -1) {
+		out.WriteString(noteEscaper.Replace(s[last:at[0]]) + s[at[0]:at[1]])
+		last = at[1]
+	}
+	return out.String() + noteEscaper.Replace(s[last:])
+}
+
 var symbols = map[string]string{"EUR": "€", "USD": "$", "GBP": "£"}
 
 func money(cents int64, currency string) string {
@@ -204,10 +224,20 @@ func build(r bill.Reminder, page string) message {
 	e.Fields = []*discordgo.MessageEmbedField{{Name: "Still to pay", Value: money(left, r.Currency)}}
 	if r.Note != "" {
 		// Half of Discord's limit: escaping can double it.
-		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "How to pay", Value: escaper.Replace(r.Note)})
+		e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "How to pay", Value: escapeNote(r.Note)})
 	}
 	e.Footer = &discordgo.MessageEmbedFooter{Text: "Paid? Press the button. Otherwise, see you tomorrow!"}
 	m.embeds = []*discordgo.MessageEmbed{e}
+	return m
+}
+
+// edited is a message put in place of another: it tags nobody again.
+func edited(r bill.Reminder, page string) message {
+	m := build(r, page)
+	m.mentions.Users = nil
+	if m.buttons == nil {
+		m.buttons = []discordgo.MessageComponent{} // removes them
+	}
 	return m
 }
 
@@ -278,12 +308,13 @@ func (b *Bot) answer(i *discordgo.Interaction) *discordgo.InteractionResponse {
 	b.log.Info("audit", "action", "said they paid", "discord", who.ID, "bill", part[1], "round", part[2])
 	// The message now lists who is left. An edit tags nobody again.
 	d := b.store.Read()
-	m := build(d.Reminder(d.Bill(part[1])), b.page)
-	if m.buttons == nil {
-		m.buttons = []discordgo.MessageComponent{} // removes them
+	cur := d.Bill(part[1])
+	if cur == nil { // deleted since
+		return whisper("This bill no longer exists.")
 	}
+	m := edited(d.Reminder(cur), b.page)
 	return &discordgo.InteractionResponse{Type: discordgo.InteractionResponseUpdateMessage, Data: &discordgo.InteractionResponseData{
-		Content: m.content, Embeds: m.embeds, Components: m.buttons, AllowedMentions: &discordgo.MessageAllowedMentions{},
+		Content: m.content, Embeds: m.embeds, Components: m.buttons, AllowedMentions: m.mentions,
 	}}
 }
 
