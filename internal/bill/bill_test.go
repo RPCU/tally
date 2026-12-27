@@ -168,6 +168,55 @@ func TestFailedMessageIsRetried(t *testing.T) {
 	}
 }
 
+func TestUnsavedMessageIsNotRepeated(t *testing.T) {
+	w := setup(t)
+	w.at("2026-12-31 10:00")
+	w.do(func(d *Data) error { d.Bill(w.bill).open("2027-01-01", "10:00"); return nil })
+	// From here nothing can be saved.
+	w.store.path = filepath.Join(t.TempDir(), "gone", "tally.json")
+	if w.at("2027-01-01 10:00") != 1 || w.at("2027-01-01 10:01") != 0 {
+		t.Error("everyone is tagged again when the file can't be written")
+	}
+	if w.at("2027-01-02 10:00") != 1 {
+		t.Error("no message the next day")
+	}
+}
+
+// slow is a sender whose message takes until the app was told to stop.
+type slow struct{ stop context.CancelFunc }
+
+func (s slow) Send(ctx context.Context, _ Reminder) error {
+	s.stop()
+	return ctx.Err()
+}
+
+func TestStoppingKeepsWhatWasSent(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	for name, send := range map[string]func(*world, context.Context) error{
+		"daily": func(w *world, ctx context.Context) error { w.m.Tick(ctx, now); return nil },
+		"now":   func(w *world, ctx context.Context) error { return w.m.Now(ctx, w.bill, now) },
+	} {
+		w := setup(t)
+		ctx, stop := context.WithCancel(t.Context())
+		w.m.Sender = slow{stop}
+		if err := send(w, ctx); err != nil || w.store.Read().Bill(w.bill).LastSent != "2027-01-01" {
+			t.Errorf("%s: forgotten, so sent again: %v", name, err)
+		}
+	}
+}
+
+func TestLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tally.json")
+	if err := Lock(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := Lock(ctx, path); err == nil {
+		t.Error("two processes can use the file")
+	}
+}
+
 func TestRemindNow(t *testing.T) {
 	w := setup(t)
 	remind := func(when string) error {

@@ -1,6 +1,7 @@
 package bill
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
+	"time"
 )
 
 // Store keeps the Data in one JSON file. One process at a time.
@@ -23,6 +26,31 @@ func Memory(d Data) *Store {
 	s := &Store{}
 	s.data.Store(&d)
 	return s
+}
+
+// Lock waits until no other process uses the file, and keeps it until this one
+// ends. During an update the old one may still be saving what it sent.
+func Lock(ctx context.Context, path string) error {
+	fd, err := syscall.Open(path+".lock", syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("open %s.lock: %w", path, err)
+	}
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			syscall.Close(fd)
+			return fmt.Errorf("lock %s: %w", path, err)
+		}
+		select {
+		case <-ctx.Done():
+			syscall.Close(fd)
+			return fmt.Errorf("another process uses %s", path)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // Open reads the file, or starts empty if there is none.
