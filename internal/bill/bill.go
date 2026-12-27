@@ -83,6 +83,9 @@ type Round struct {
 // Open means someone still has to pay.
 func (r Round) Open() bool { return slices.ContainsFunc(r.Dues, Due.missing) }
 
+// started means someone already paid.
+func (r Round) started() bool { return slices.ContainsFunc(r.Dues, func(d Due) bool { return d.Paid }) }
+
 // Settings is the part of a bill admins edit.
 type Settings struct {
 	Name     string `json:"name"`
@@ -280,7 +283,14 @@ func (d *Data) EditBill(id string, s Settings, today string, current bool) error
 	if err := d.check(&s); err != nil {
 		return err
 	}
-	if s.Schedule != b.Schedule || (b.Paused && !s.Paused) {
+	// Amounts carry no currency of their own: what was paid would change.
+	if s.Currency != b.Currency && slices.ContainsFunc(b.Rounds, Round.started) {
+		return errors.New("Someone already paid this bill in " + b.Currency + ". Add a new bill for another currency.")
+	}
+	// Another time of day leaves the dates alone.
+	dates := s.Schedule
+	dates.At = b.Schedule.At
+	if dates != b.Schedule || (b.Paused && !s.Paused) {
 		from := today
 		if n := len(b.Rounds); n > 0 && b.Rounds[n-1].Date >= today {
 			from = dayAfter(b.Rounds[n-1].Date)
