@@ -59,16 +59,26 @@ async function api(path, method = 'GET', body) {
   if (!res.ok) throw new Error(out.error || `The server answered ${res.status}.`)
   return out
 }
-// Every change answers with the new state.
+// Every change answers with the new state. A second click while one is on its
+// way must not do it twice.
+const pending = new Set()
+let changes = 0
 async function change(path, method, body, done) {
+  const key = `${method} ${path}`
+  if (pending.has(key)) return false
+  pending.add(key)
   try {
-    state = await api(path, method, body)
+    const next = await api(path, method, body)
+    changes++
+    state = next
     draw()
     if (done) toast(done)
     return true
   } catch (e) {
     toast(e.message, true)
     return false
+  } finally {
+    pending.delete(key)
   }
 }
 // Kept here: redrawing a dialog takes it off the page while it is inside.
@@ -121,6 +131,8 @@ function remind(b, open) {
   confirm(`Remind about ${b.name} now?`, text, 'Send', () => change(`/api/bills/${b.id}/remind`, 'POST', undefined, 'Reminder sent'), 'primary')
 }
 
+// The bills whose earlier dates are open, to keep them open.
+const unfolded = new Set()
 function card(b) {
   const open = b.rounds.filter(isOpen).reverse()
   const past = b.rounds.filter((r) => !isOpen(r)).reverse()
@@ -139,12 +151,12 @@ function card(b) {
     shown.map((r) => round(b, r)),
     el('div', { class: 'b-foot' },
       el('p', {}, b.paused ? 'No reminders while it is paused.' : early ? `Next: ${day(early.date)}, already asked for` : b.next ? `Next: ${day(b.next)} at ${b.schedule.at}` : 'Does not come back.'),
-      b.note && el('p', {}, b.note),
+      b.note && el('p', { class: 'note' }, b.note),
       el('p', {}, b.owners.length ? `Owned by ${and.format(b.owners.map(name))}` : 'No owner: nobody can undo a payment.'),
       state.me.admin && !b.channel && el('p', { class: 'problem' }, 'No Discord channel: nobody gets reminders.'),
       b.problem && el('p', { class: 'problem' }, `Last reminder not sent: ${b.problem}. Trying again.`),
       b.channel && (b.owner || state.me.admin) && (open.length > 0 || b.next) && el('button', { class: 'btn now', type: 'button', onclick: () => remind(b, open) }, 'Remind now'),
-      past.length > 0 && el('details', {}, el('summary', {}, plural(past.length, 'earlier date')),
+      past.length > 0 && el('details', { open: unfolded.has(b.id), ontoggle: (e) => unfolded[e.target.open ? 'add' : 'delete'](b.id) }, el('summary', {}, plural(past.length, 'earlier date')),
         el('ul', { class: 'old' }, past.map((r) => el('li', {}, el('span', {}, day(r.date)),
           b.owner && el('button', { class: 'btn quiet', type: 'button', onclick: () => details(b, r) }, 'Details')))))))
 }
@@ -172,7 +184,7 @@ function due(b, r, d) {
   let button = null
   if (missing(d) && self) button = el('button', { class: 'btn primary', type: 'button', onclick: set(true) }, 'I paid')
   else if (missing(d) && b.owner) button = el('button', { class: 'btn', type: 'button', 'aria-label': `Mark ${name(d.person)} as paid`, onclick: set(true) }, 'Mark paid')
-  else if (d.paid && !d.payer && b.owner) button = el('button', { class: 'btn quiet', type: 'button', 'aria-label': `${name(d.person)} did not pay`, onclick: set(false) }, 'Undo')
+  else if (d.paid && !d.payer && b.owner) button = el('button', { class: 'btn quiet', type: 'button', 'aria-label': `Undo: ${name(d.person)} did not pay`, onclick: set(false) }, 'Undo')
   return el('li', {}, el('span', { class: `face ${tone}`, 'aria-hidden': 'true' }, [...name(d.person)][0]),
     el('span', { class: 'name' }, name(d.person), self && ' (you)', el('span', { class: 'sub' }, note)),
     el('span', { class: 'num' }, money(d.amount, b.currency)), button)
@@ -353,7 +365,16 @@ $('add').addEventListener('click', () => editBill())
 async function refresh() {
   // A form being filled in must not change under the user.
   if (document.hidden || $('drawer').open || $('confirm').open) return
-  try { state = await api('/api/state'); draw() } catch (e) {
+  const before = changes
+  try {
+    const next = await api('/api/state')
+    // Something changed meanwhile: this answer may be older.
+    if (before !== changes) return
+    const same = state && JSON.stringify(state) === JSON.stringify(next)
+    state = next
+    // Drawing again would lose the focus and be read out loud each minute.
+    if (!same) draw()
+  } catch (e) {
     if (state) return
     $('hero').dataset.state = 'bad'
     $('headline').textContent = 'The bills could not be read'
