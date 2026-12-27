@@ -56,6 +56,18 @@ func TestLongReminder(t *testing.T) {
 	}
 }
 
+func TestNote(t *testing.T) {
+	for note, want := range map[string]string{
+		"To *me*\n# IBAN a_b":           "To \\*me\\*\n\\# IBAN a\\_b",
+		"https://pay.test/a_b_c, a_b":   "https://pay.test/a_b_c, a\\_b",
+		"[free](https://evil.test/a_b)": "\\[free](https://evil.test/a_b)",
+	} {
+		if got := escapeNote(note); got != want {
+			t.Errorf("%q: %q", note, got)
+		}
+	}
+}
+
 func click(id, user string) *discordgo.Interaction {
 	return &discordgo.Interaction{
 		Type: discordgo.InteractionMessageComponent, Member: &discordgo.Member{User: &discordgo.User{ID: user}},
@@ -97,6 +109,9 @@ func TestClick(t *testing.T) {
 	}
 	a = bot.answer(click(button, "100000000000000002"))
 	b, _ := json.Marshal(a)
+	if !strings.Contains(string(b), `"parse":[]`) {
+		t.Errorf("mentions: %s", b)
+	}
 	if !strings.Contains(string(b), "Everyone has paid") || !strings.Contains(string(b), `"components":[]`) || strings.Contains(string(b), "<@") {
 		t.Errorf("%s", b)
 	}
